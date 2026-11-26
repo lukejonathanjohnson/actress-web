@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.astro/
+reference/.venv/
+reference/__pycache__/
+shots/
+.DS_Store
+data/cache/
+data/__pycache__/
+
+# local working notes and reference material, not part of the public repo
+.claude/
+CLAUDE.md
+knowledge/

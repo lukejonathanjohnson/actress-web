@@ -1,0 +1,147 @@
+---
+import '../styles/global.css';
+import Instrument from '../components/Instrument.tsx';
+
+const title = 'actress — active rotating star simulator';
+const description =
+  'Put spots and faculae on a star, turn it, and watch its brightness change. An interactive version of the actress stellar variability simulator.';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#05070a" />
+    <link rel="canonical" href={Astro.site} />
+    <title>{title}</title>
+  </head>
+  <body>
+    <header class="mast">
+      <h1 class="mast__name">actress</h1>
+      <p class="mast__tag">active rotating star simulator</p>
+      <a class="mast__home" href="https://lukejohnson.io">&gt;&gt; lukejohnson.io</a>
+    </header>
+
+    <main>
+      <p class="lede">
+        Stars vary in brightness as they rotate. Most of that variability comes from magnetic activity on the
+        surface: dark <strong>spots</strong> and bright <strong>faculae</strong> moving in and out of view. This
+        page models it for a star you set up yourself, and can produce both rotational and transit light curves.
+        Add spots and faculae, choose the star and passband, and the light curve updates as you go.
+      </p>
+      <p class="credit">
+        Built on the logic of the open-source{' '}
+        <a href="https://github.com/lukejonathanjohnson/actress"><code>actress</code></a> code, using the approach
+        detailed in <a href="https://doi.org/10.1093/mnras/stab1190">Johnson et al. (2021)</a> and intensity spectra
+        from <a href="https://ui.adsabs.harvard.edu/abs/2026arXiv260621912K/abstract">Kostogryz et al. (2026)</a>.
+      </p>
+
+      <Instrument client:only="react">
+        <p slot="fallback" class="loading">Starting the simulator…</p>
+      </Instrument>
+
+      <noscript>
+        <p class="loading">The simulator runs in your browser and needs JavaScript and WebGL2.</p>
+      </noscript>
+
+      <section class="notes">
+        <h2>How it works</h2>
+        <div class="notes__body">
+          <p>
+            The surface of the star is made up of quiet photosphere, spots and facular regions. Spots and facular
+            regions are circles, each with a radius and a position that you choose. Where the two overlap, the
+            spot covers the facular region.
+          </p>
+          <p>
+            Each type of surface has an intensity that depends on μ, the cosine of the angle between the line of
+            sight and the local vertical, so μ = 1 at the centre of the disc and 0 at the limb. To get a light
+            curve, the star is rotated at the chosen inclination and the intensities of everything on the
+            visible disc are added up at each phase. An inclination of 90° is an equator-on view. In transit
+            mode the star is held fixed and a planet is moved across the disc.
+          </p>
+          <p>
+            Intensities for the quiet photosphere and the faculae come from the MURaM 3D magnetoconvection
+            simulations published by Kostogryz et al. (2026), who calculated spectra at ten viewing angles for
+            stars from F3 to M4. The quiet photosphere used here is their field-free run. The facular regions
+            are runs with a mean vertical field of 100, 200 or 300 G. For the selected passband, the spectra are
+            integrated over the band and fitted with a three-parameter non-linear limb darkening law.
+          </p>
+          <p>
+            Spots are treated as in Johnson et al. (2021). A 1D model atmosphere with a lower effective
+            temperature stands in for the spot. The ratio of its intensity to that of a 1D model at the
+            photospheric temperature is applied to the quiet-star intensity from MURaM. The 1D models are
+            MPS-ATLAS above 3500 K and PHOENIX below. Umbra and penumbra are
+            not modelled separately, so each spot has a single temperature. The default spot temperatures are
+            based on the values in that paper and are extrapolated for the F3, M2 and M4 stars.
+          </p>
+          <p>
+            Faculae are hard to see near disc centre in visible light and are brightest towards the limb. By
+            default the picture of the star exaggerates their contrast by a factor of six so that they show up.
+            This only affects the picture. The light curves use the real intensities, and the real contrasts for
+            the current settings are listed next to the controls.
+          </p>
+          <p>
+            The spots-only and faculae-only curves show the same star with the other type of feature removed.
+            They do not sum to the combined curve, because a spot hides any facular region underneath it.
+          </p>
+        </div>
+
+        <h2>Limitations</h2>
+        <ul class="notes__body limits">
+          <li>
+            Features do not evolve. Real active regions grow and decay over days to months, and stars rotate
+            differentially, neither of which is included.
+          </li>
+          <li>
+            The spectra are calculated in local thermodynamic equilibrium at low spectral resolution. That is
+            fine for broad passbands but individual spectral lines are not resolved, and wavelengths below
+            300 nm are left out.
+          </li>
+          <li>
+            The 1D models used for spots (MPS-ATLAS) stop at 3500 K. Spots cooler than this, which includes
+            every spot on the M2 and M4 stars, use PHOENIX models instead, for both the spot and the
+            photosphere in the ratio. The two sets of models agree to within 0.02 in contrast where they meet.
+            PHOENIX intensities end at 2.6 µm, so for these cool spots the Spitzer bands and single wavelengths
+            beyond 2.6 µm fall back to an approximation, and the page says so when it is in use.
+          </li>
+          <li>
+            The limb darkening law fits the simulated intensities to within 0.5 per cent in most cases. The
+            worst case is 1.5 per cent, for 300 G faculae on the F3 star at blue wavelengths.
+          </li>
+        </ul>
+
+        <h2>Sources</h2>
+        <ul class="sources">
+          <li>
+            Johnson, Norris, Unruh, Solanki, Krivova, Witzke &amp; Shapiro (2021),{' '}
+            <a href="https://doi.org/10.1093/mnras/stab1190">Forward modelling of Kepler-band variability due to
+            faculae and spots</a>, MNRAS 504, 4751. The model, and the treatment of spots.
+          </li>
+          <li>
+            Kostogryz, Shapiro, Witzke, Bhatia, Solanki, Kuhlemann, Vasilyev &amp; Unruh (2026),{' '}
+            <a href="https://ui.adsabs.harvard.edu/abs/2026arXiv260621912K/abstract">Effect of surface magnetic fields on limb darkening in
+            main-sequence stars</a>; data at <a href="https://doi.org/10.17617/3.FBTIYY">doi:10.17617/3.FBTIYY</a>.
+            Quiet-star and facular intensities.
+          </li>
+          <li>
+            Kostogryz et al. (2022), A&amp;A 666, A60, and Witzke et al. (2021), A&amp;A 653, A65; data at{' '}
+            <a href="https://doi.org/10.17617/3.NJ56TR">doi:10.17617/3.NJ56TR</a>. The MPS-ATLAS model
+            atmospheres used for spots.
+          </li>
+          <li>
+            Husser et al. (2013), A&amp;A 553, A6; data from the{' '}
+            <a href="https://phoenix.astro.physik.uni-goettingen.de/">Göttingen Spectral Library</a>. The PHOENIX
+            model atmospheres used for spots below 3500 K.
+          </li>
+          <li>Vögler et al. (2005), A&amp;A 429, 335. The MURaM code.</li>
+          <li>
+            Passband responses from the <a href="https://svo2.cab.inta-csic.es/theory/fps/">SVO Filter Profile
+            Service</a>.
+          </li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>
