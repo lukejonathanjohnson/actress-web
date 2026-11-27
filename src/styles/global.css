@@ -19,6 +19,8 @@
   --holo: #6ff2ff;
   --holo-dim: #2b8f9c;
 
+  --alert: #ff5a6a;
+
   --star: #ffc46b;
   --spot: #ff7a4d;
   --fac: #ffe9a8;
@@ -214,6 +216,7 @@ select {
 .seg button:last-child { border-radius: 0 2px 2px 0; }
 .seg button[aria-pressed='true'] { color: var(--void); background: var(--star); border-color: var(--star); position: relative; }
 .group__hint { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-dim); }
+.warn { color: var(--alert); font-style: italic; }
 .link { font: inherit; color: var(--holo); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
 .contrast { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 12px 0 0; padding-top: 10px; border-top: 1px dashed var(--seam); }
 .contrast dt { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-dim); }

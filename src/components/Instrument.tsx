@@ -41,6 +41,9 @@ let grids: { fine: Surface; coarse: Surface; blank: Surface } | null = null;
 const getGrids = () => (grids ??= { fine: new Surface(720), coarse: new Surface(360), blank: new Surface(90) });
 
 const fmt = (v: number, dp = 1) => v.toFixed(dp);
+const pct = (v: number) => (v * 100 < 0.1 && v > 0 ? '<0.1' : (v * 100).toFixed(1));
+/** While the star turns, the disc-coverage readout is refreshed every this many frames. */
+const DISC_EVERY = 6;
 
 /** Index of the grid wavelength nearest to one in nm. */
 function nearest(m: Manifest, nm: number): number {
@@ -201,6 +204,16 @@ export default function Instrument() {
     return { s };
   }, [features, fine, ready]);
 
+  const surfaceRef = useRef(surface);
+  surfaceRef.current = surface;
+  const discRef = useRef<HTMLElement>(null);
+  const discKey = useRef<{ surf: object | null; phase: number; inc: number; frame: number }>({
+    surf: null,
+    phase: -1,
+    inc: -1,
+    frame: 0,
+  });
+
   const rotation = useMemo(() => {
     if (!surface || tab !== 'rotate') return null;
     const n = fine ? 180 : 120;
@@ -306,6 +319,25 @@ export default function Instrument() {
         s.tab === 'transit'
           ? `rot ${Math.round(phaseRef.current * 360) % 360}°  i ${fmt(s.inc, 0)}°`
           : `phase ${phaseRef.current.toFixed(3)}  i ${fmt(s.inc, 0)}°`;
+    }
+
+    // Coverage of the visible disc. It walks every painted cell, so while the
+    // star is turning it is refreshed every few frames, which is as fast as
+    // a number can be read. Whenever the star is not turning (paused, being
+    // dragged, or in transit mode) the first stale frame recomputes it, so a
+    // paused readout is always exact for the frame on screen.
+    const surf = surfaceRef.current;
+    const el = discRef.current;
+    if (surf && el) {
+      const last = discKey.current;
+      const stale = last.surf !== surf || last.phase !== phaseRef.current || last.inc !== s.inc;
+      const turning = playRef.current && !holdRef.current && s.tab === 'rotate';
+      discKey.current.frame++;
+      if (stale && (!turning || last.frame % DISC_EVERY === 0)) {
+        const d = discFill(surf.s, view(lon0, s.inc));
+        el.textContent = `${pct(d.spot)} / ${pct(d.fac)} %`;
+        discKey.current = { surf, phase: phaseRef.current, inc: s.inc, frame: last.frame };
+      }
     }
   }, []);
 
@@ -490,11 +522,7 @@ export default function Instrument() {
   const mono = setup.band.startsWith('n');
   const signed = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v * 100).toFixed(Math.abs(v) < 0.1 ? 1 : 0)}%`;
   const sel = selected >= 0 ? features[selected] : undefined;
-  const pct = (v: number) => (v * 100 < 0.1 && v > 0 ? '<0.1' : (v * 100).toFixed(1));
   const range = stats?.range ?? 0;
-  // Visible-disc coverage at the moment of the last render; it is a
-  // snapshot, so it is only shown while the star is not turning.
-  const disc = surface && !playing ? discFill(surface.s, view(-phaseRef.current * 360, inc)) : null;
 
   return (
     <div className="rig">
@@ -589,7 +617,8 @@ export default function Instrument() {
           </div>
           <div>
             <dt>On the disc now</dt>
-            <dd>{disc ? `${pct(disc.spot)} / ${pct(disc.fac)} %` : 'pause to read'}</dd>
+            {/* written from the frame loop; React never gives it children */}
+            <dd ref={discRef} title="spots / faculae, as a share of the visible disc" />
           </div>
         </dl>
 
@@ -668,14 +697,24 @@ export default function Instrument() {
                   <p className="group__hint">
                     Spots at {derived.tspot.toFixed(0)} K on a {derived.tphot.toFixed(0)} K photosphere.{' '}
                     {setup.dT !== null && setup.dT !== starMeta.spotDtDefault && (
-                      <button type="button" className="link" onClick={() => setSetup({ dT: null })}>
-                        Reset to {starMeta.spotDtDefault} K
-                      </button>
+                      <>
+                        <button type="button" className="link" onClick={() => setSetup({ dT: null })}>
+                          Reset to {starMeta.spotDtDefault} K
+                        </button>
+                        .
+                      </>
                     )}
                     {!starMeta.spotDtCalibrated && setup.dT === null && ' This default is extrapolated.'}
-                    {derived.spotModel === 'phoenix' && ' Below 3500 K the spot contrast comes from PHOENIX models.'}
-                    {derived.spotModel === 'shifted' &&
-                      ' The spot models for this temperature stop at 2.6 µm, so the contrast in this passband is approximate.'}
+                    {derived.spotModel === 'phoenix' && (
+                      <em className="warn"> Below 3500 K the spot contrast comes from PHOENIX models.</em>
+                    )}
+                    {derived.spotModel === 'shifted' && (
+                      <em className="warn">
+                        {' '}
+                        The spot models for this temperature stop at 2.6 µm, so the contrast in this passband is
+                        approximate.
+                      </em>
+                    )}
                   </p>
                 </>
               )}
