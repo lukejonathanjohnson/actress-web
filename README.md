@@ -21,19 +21,19 @@ node scripts/shoot.mjs [name] [hash] [width] [height] [--full]   # screenshot th
 
 ## Layout
 
-- `src/kernel/` — the model. No DOM, no React; runs in Node for the tests.
+- `src/kernel/`: the model. No DOM, no React; runs in Node for the tests.
   - `surface.ts` paints features onto a reduced lat-lon grid of the sphere.
   - `lightcurve.ts` sums the painted cells into rotation curves.
   - `transit.ts` ports `transitpos` and integrates the light under a planet.
   - `view.ts` holds the observer's frame and the inclination convention.
-- `src/components/StarView.tsx` — the WebGL2 picture of the star.
-- `src/components/LightCurve.tsx` — the SVG plot.
-- `src/components/Instrument.tsx` — state, pointer handling, controls.
-- `src/lib/spectra.ts` — turns a star, passband, facular field and spot
+- `src/components/StarView.tsx`: the WebGL2 picture of the star.
+- `src/components/LightCurve.tsx`: the SVG plot.
+- `src/components/Instrument.tsx`: state, pointer handling, controls.
+- `src/lib/spectra.ts`: turns a star, passband, facular field and spot
   temperature into limb-darkening coefficients, in the browser.
-- `src/lib/` — also presets, URL-hash sharing, the "copy as Python" export.
-- `data/` — builds `public/data/` from public spectral libraries.
-- `reference/` — the Python side of the tests.
+- `src/lib/`: also presets, URL-hash sharing, the "copy as Python" export.
+- `data/`: builds `public/data/` from public spectral libraries.
+- `reference/`: the Python side of the tests.
 
 ## How it differs from the Python
 
@@ -90,7 +90,7 @@ The browser integrates the chosen band at ten viewing angles and fits the
 three-parameter law to them. Measured limits, all printed by `npm run data`
 or asserted in `src/lib/spectra.test.ts`:
 
-- The law fits the tabulated intensities to 0.2–0.5% in most cases and up to
+- The law fits the tabulated intensities to 0.2 to 0.5% in most cases and up to
   1.5% for 300 G faculae on the F3 star in blue bands.
 - MPS-ATLAS stops at 3500 K. A cooler spot uses PHOENIX for both
   temperatures of its ratio. Where the family changes (a 207 K deficit on

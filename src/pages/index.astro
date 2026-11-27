@@ -2,7 +2,7 @@
 import '../styles/global.css';
 import Instrument from '../components/Instrument.tsx';
 
-const title = 'actress — active rotating star simulator';
+const title = 'actress: star lightcurve simulator';
 const description =
   'Put spots and faculae on a star, turn it, and watch its brightness change. An interactive version of the actress stellar variability simulator.';
 ---
@@ -14,13 +14,16 @@ const description =
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
     <meta name="theme-color" content="#05070a" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="canonical" href={Astro.site} />
     <title>{title}</title>
   </head>
   <body>
     <header class="mast">
       <h1 class="mast__name">actress</h1>
-      <p class="mast__tag">active rotating star simulator</p>
+      <p class="mast__tag">star lightcurve simulator</p>
       <a class="mast__home" href="https://lukejohnson.io">&gt;&gt; lukejohnson.io</a>
     </header>
 
@@ -104,7 +107,7 @@ const description =
             every spot on the M2 and M4 stars, use PHOENIX models instead, for both the spot and the
             photosphere in the ratio. The two sets of models agree to within 0.02 in contrast where they meet.
             PHOENIX intensities end at 2.6 µm, so for these cool spots the Spitzer bands and single wavelengths
-            beyond 2.6 µm fall back to an approximation, and the page says so when it is in use.
+            beyond 2.6 µm fall back to an approximation. A warning is displayed when this is the case.
           </li>
           <li>
             The limb darkening law fits the simulated intensities to within 0.5 per cent in most cases. The

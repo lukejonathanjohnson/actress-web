@@ -28,6 +28,7 @@ import StarView, { MAX_FEATURES, type StarHandle } from './StarView';
 /** Seconds per rotation, and per transit, at 1x. */
 const PERIOD = 14;
 const N_TRANSIT = 161;
+const STORE_KEY = 'actress:scene';
 /** Disc radius as a fraction of the canvas half-width. Transit needs room for the chord. */
 const SCALE: Record<Tab, number> = { rotate: 0.8, transit: 0.6 };
 
@@ -175,22 +176,39 @@ export default function Instrument() {
     fineTimer.current = window.setTimeout(() => setFine(true), 180);
   }, []);
 
-  // Load a shared scene, once, on the client.
+  // The address bar stays clean. A scene only goes into a URL when the
+  // reader asks for a link ("Copy link to this star"); a link that is opened
+  // is read once and then removed from the address bar. Writing every change
+  // to the URL made it hundreds of characters long after a few edits.
+  //
+  // So that a reload does not throw the work away, the scene is also kept in
+  // sessionStorage, which lasts for the tab. A link always wins over it.
   useEffect(() => {
-    const shared = decode(window.location.hash);
-    if (shared) {
-      setScene(shared);
-      phaseRef.current = shared.phase;
+    let stored: string | null = null;
+    try {
+      stored = sessionStorage.getItem(STORE_KEY);
+    } catch {
+      /* storage can be blocked; the page works without it */
+    }
+    const fromLink = decode(window.location.hash);
+    const start = fromLink ?? (stored ? decode(stored) : null);
+    if (start) {
+      setScene(start);
+      phaseRef.current = start.phase;
       setNote('');
     }
+    if (window.location.hash) history.replaceState(null, '', window.location.pathname + window.location.search);
     setReady(true);
   }, []);
 
-  // Keep the address bar current, without adding history entries.
   useEffect(() => {
     if (!ready || !fine) return;
     const id = window.setTimeout(() => {
-      history.replaceState(null, '', '#' + encode({ ...scene, phase: phaseRef.current }));
+      try {
+        sessionStorage.setItem(STORE_KEY, encode({ ...scene, phase: phaseRef.current }));
+      } catch {
+        /* see above */
+      }
     }, 300);
     return () => window.clearTimeout(id);
   }, [scene, fine, ready]);
@@ -361,7 +379,9 @@ export default function Instrument() {
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
     if (reduce.matches) setPlaying(false);
     const tick = (now: number) => {
-      const dt = Math.min((now - last) / 1000, 0.1);
+      // A frame's timestamp is when the frame began, which can be just before
+      // the performance.now() the loop was started with: never step backwards.
+      const dt = Math.min(Math.max((now - last) / 1000, 0), 0.1);
       last = now;
       if (playRef.current && !holdRef.current) {
         if (sceneRef.current.tab === 'transit') {
