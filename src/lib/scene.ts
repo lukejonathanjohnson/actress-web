@@ -66,44 +66,86 @@ function mulberry(seed: number) {
   };
 }
 
+const RAD = Math.PI / 180;
+/** Area of a cap of angular radius r (degrees), as a fraction of a hemisphere. */
+const capArea = (r: number) => 1 - Math.cos(r * RAD);
+const capRadius = (area: number) => Math.acos(1 - Math.min(area, 2)) / RAD;
+
 /**
- * An active star: spots that each sit inside a larger facular region, in two
- * latitude belts, plus facular regions with no spot over a slightly wider
- * range of latitude.
- *
- * Longitudes are stratified (one region to each equal slice of the star,
- * jittered within it) and the hemispheres alternate, so the regions are
- * spread round the star instead of clumping by chance. That is what keeps
- * something on the transit chord at every rotation phase.
- *
- * This is a quick stand-in for the look of an active star, not the size and
- * latitude distributions the Python package uses for its published work.
+ * The distributions of Johnson et al. (2021), section 3, with the numbers
+ * the Python package uses (`lognormalSU`, `rackrf`).
  */
-export function activeStar(seed: number, regions = 9, lone = 6): Feature[] {
+export const SUNLIKE = {
+  /** latitude bands, degrees: mean and standard deviation (section 3.1) */
+  band: 16,
+  spotSigma: 8,
+  facSigma: 12,
+  /**
+   * Spot areas in millionths of a hemisphere (section 3.2): dN/dA is
+   * lognormal about 5 x 0.57 with a width parameter of 3.95, cut off below
+   * 7.5. The upper cut is ours; the package grid runs to 1000.
+   */
+  mean: 5 * 0.57,
+  width: 3.95,
+  minArea: 7.5,
+  maxArea: 200,
+  /** a facular region has 2.5 times the area of a draw from the spot sizes */
+  facArea: 2.5,
+  /** facular-to-spot area ratio at solar maximum, half of it around spots (section 3.3) */
+  Q: 25,
+  /**
+   * NOT from the paper. Real spots are a fraction of a degree across and an
+   * active star has hundreds of them. So that a few regions can be seen and
+   * edited, every radius is multiplied by this.
+   */
+  magnify: 5.5,
+} as const;
+
+/**
+ * An active star laid out as in the paper. Every spot sits at the centre of
+ * a facular region whose area beyond the spot is Q/2 times the spot's. Lone
+ * facular regions are then added until they cover the same area again, so
+ * that half the facular area is around spots and the total is Q times the
+ * spot area. Latitudes are drawn from the two Gaussian bands, wider for the
+ * lone faculae than for spots; longitudes are random.
+ *
+ * Sizes follow the paper's lognormal distribution, magnified (see SUNLIKE).
+ */
+export function activeStar(seed: number, spots = 10): Feature[] {
   const rnd = mulberry(seed);
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
+  const S = SUNLIKE;
+  // dN/dA is lognormal in A, so ln A is normal about ln(mean) + s^2
+  const s2 = Math.log(S.width);
+  const area = () => {
+    for (;;) {
+      const A = Math.exp(Math.log(S.mean) + s2 + Math.sqrt(s2) * gauss());
+      if (A >= S.minArea && A <= S.maxArea) return A * 1e-6;
+    }
+  };
+  const lat = (sigma: number) => {
+    for (;;) {
+      const l = (rnd() < 0.5 ? -1 : 1) * S.band + sigma * gauss();
+      if (Math.abs(l) < 80) return l;
+    }
+  };
+  const lon = () => wrapLon(rnd() * 360);
   const out: Feature[] = [];
-  const spread = (i: number, n: number, offset: number) => wrapLon(offset + ((i + 0.15 + 0.7 * rnd()) * 360) / n);
-  const start = rnd() * 360;
-  for (let i = 0; i < regions; i++) {
-    const lat = (i % 2 ? 1 : -1) * (6 + rnd() * 26);
-    const lon = spread(i, regions, start);
-    const r = 1.5 + 4.5 * rnd() ** 2;
-    out.push({ type: 'fac', r: +(r * (2.2 + rnd())).toFixed(1), lon: +lon.toFixed(1), lat: +lat.toFixed(1) });
-    out.push({
-      type: 'spot',
-      r: +r.toFixed(1),
-      lon: +wrapLon(lon + (rnd() - 0.5) * r).toFixed(1),
-      lat: +(lat + (rnd() - 0.5) * r).toFixed(1),
-    });
+  let around = 0;
+  for (let i = 0; i < spots; i++) {
+    const r = capRadius(area()) * S.magnify;
+    const at = { lon: +lon().toFixed(1), lat: +lat(S.spotSigma).toFixed(1) };
+    // the package's rackrf: the region's radius is the spot's times sqrt(Q/2 + 1)
+    const rf = r * Math.sqrt(S.Q / 2 + 1);
+    around += capArea(rf) - capArea(r);
+    out.push({ type: 'fac', r: +rf.toFixed(1), ...at });
+    out.push({ type: 'spot', r: +r.toFixed(1), ...at });
   }
-  const start2 = rnd() * 360;
-  for (let i = 0; i < lone; i++) {
-    out.push({
-      type: 'fac',
-      r: +(3 + 6 * rnd()).toFixed(1),
-      lon: +spread(i, lone, start2).toFixed(1),
-      lat: +((i % 2 ? -1 : 1) * (3 + rnd() * 39)).toFixed(1),
-    });
+  for (let alone = 0; alone < around; ) {
+    const r = capRadius(S.facArea * area()) * S.magnify;
+    if (alone + capArea(r) / 2 > around) break;
+    alone += capArea(r);
+    out.push({ type: 'fac', r: +r.toFixed(1), lon: +lon().toFixed(1), lat: +lat(S.facSigma).toFixed(1) });
   }
   return out;
 }
@@ -140,12 +182,13 @@ export const PRESETS: Preset[] = [
   {
     id: 'active',
     name: 'Active star',
-    note: "Nine spots, each inside a facular region, in two latitude bands, plus six facular regions on their own. Try changing the inclination, or switch to Transit: at this inclination the planet crosses both spots and faculae.",
+    note: "Spots and facular regions in two latitude bands centred on ±16°, as on the Sun. Every spot is inside a facular region. Other facular regions have no spot and are spread over a wider range of latitude. Switch to Transit: at this inclination the planet crosses both spots and faculae.",
     // The seed and inclination are chosen together. At 74 degrees the central
-    // transit chord runs through the southern belt, and with this seed it
-    // crosses at least one spot and one facula at every rotation phase, so
-    // switching to Transit at any moment shows both. scene.test.ts holds it.
-    scene: { ...BLANK, features: activeStar(382), inc: 74 },
+    // transit chord runs along the middle of the southern band, and with this
+    // seed it crosses at least one spot and one facula at every rotation
+    // phase, so switching to Transit at any moment shows both. scene.test.ts
+    // holds it.
+    scene: { ...BLANK, features: activeStar(660), inc: 74 },
   },
   {
     id: 'crossing',

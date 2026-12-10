@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { unit, view } from '../kernel';
-import { OPENING, PRESETS, activeStar } from './scene';
+import { OPENING, PRESETS, SUNLIKE, activeStar } from './scene';
 
 const active = PRESETS.find((p) => p.id === 'active')!;
 
@@ -39,20 +39,58 @@ describe('active star', () => {
     expect(OPENING).toBe('active');
   });
 
-  it('has spots inside faculae, and faculae on their own', () => {
-    const f = activeStar(1);
-    expect(f.filter((x) => x.type === 'spot')).toHaveLength(9);
-    expect(f.filter((x) => x.type === 'fac')).toHaveLength(15);
-    // every spot is laid straight after its own, larger, facular region
-    f.forEach((x, i) => {
-      if (x.type !== 'spot') return;
-      expect(f[i - 1].type).toBe('fac');
-      expect(f[i - 1].r).toBeGreaterThan(x.r);
-    });
-    // lone faculae reach higher latitudes than the spot belts
-    const lone = f.slice(18);
-    expect(Math.max(...lone.map((x) => Math.abs(x.lat)))).toBeLessThanOrEqual(42);
-    expect(Math.max(...f.slice(0, 18).filter((x) => x.type === 'fac').map((x) => Math.abs(x.lat)))).toBeLessThanOrEqual(32);
+  it('nests every spot in a facular region and adds lone faculae, as in the paper', () => {
+    const cap = (r: number) => 1 - Math.cos((r * Math.PI) / 180);
+    for (const seed of [1, 2, 3, 660]) {
+      const f = activeStar(seed);
+      const spots = f.filter((x) => x.type === 'spot');
+      expect(spots).toHaveLength(10);
+      let spotArea = 0;
+      let around = 0;
+      f.forEach((x, i) => {
+        if (x.type !== 'spot') return;
+        // laid straight after its own facular region, at the same place
+        const g = f[i - 1];
+        expect(g.type).toBe('fac');
+        expect([g.lon, g.lat]).toEqual([x.lon, x.lat]);
+        expect(g.r / x.r).toBeCloseTo(Math.sqrt(SUNLIKE.Q / 2 + 1), 0);
+        spotArea += cap(x.r);
+        around += cap(g.r) - cap(x.r);
+      });
+      const lone = f.slice(20);
+      expect(lone.length).toBeGreaterThan(0);
+      expect(lone.every((x) => x.type === 'fac')).toBe(true);
+      const alone = lone.reduce((a, x) => a + cap(x.r), 0);
+      // half the facular area is around spots, and the total is Q times the spots
+      expect(alone / around).toBeGreaterThan(0.85);
+      expect(alone / around).toBeLessThan(1.15);
+      expect((alone + around) / spotArea).toBeGreaterThan(0.85 * SUNLIKE.Q);
+      expect((alone + around) / spotArea).toBeLessThan(1.15 * SUNLIKE.Q);
+    }
+  });
+
+  it('draws latitudes from two bands at +-16, wider for lone faculae', () => {
+    const spot: number[] = [];
+    const lone: number[] = [];
+    for (let seed = 1; seed <= 300; seed++) {
+      const f = activeStar(seed);
+      f.forEach((x, i) => (x.type === 'spot' ? spot : i >= 20 ? lone : []).push(x.lat));
+    }
+    const stats = (v: number[]) => {
+      const a = v.map(Math.abs);
+      const signed = v.reduce((s, x) => s + x, 0) / v.length;
+      // fold each band onto its centre
+      const d = v.map((x) => x - Math.sign(x || 1) * SUNLIKE.band);
+      return { signed, mean: a.reduce((s, x) => s + x, 0) / a.length, sd: Math.sqrt(d.reduce((s, x) => s + x * x, 0) / d.length) };
+    };
+    const s = stats(spot);
+    const l = stats(lone);
+    expect(Math.abs(s.signed)).toBeLessThan(1.5);
+    expect(s.mean).toBeGreaterThan(15);
+    expect(s.mean).toBeLessThan(17.5);
+    expect(s.sd).toBeGreaterThan(7);
+    expect(s.sd).toBeLessThan(9.5);
+    expect(l.sd).toBeGreaterThan(s.sd + 2);
   });
 
   it('puts a spot and a facula under the transit chord at every rotation phase', () => {
