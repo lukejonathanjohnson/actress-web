@@ -20,9 +20,12 @@ interface Props {
   xLabel: string;
   xTicks: { at: number; label: string; anchor?: 'start' | 'middle' | 'end' }[];
   onScrub(t: number): void;
+  /** a figure for the whole curve, shown at the top left of the plot */
+  headline?: string;
 }
 
-const H = 250;
+// Tall enough that the curve's column roughly matches the star's.
+const H = 320;
 // The top margin holds the playhead readout, clear of the curves.
 const M = { top: 26, right: 16, bottom: 34, left: 62 };
 
@@ -35,7 +38,7 @@ function niceStep(span: number, count: number): number {
 }
 
 const LightCurve = forwardRef<CurveHandle, Props>(function LightCurve(
-  { series, periodic, xLabel, xTicks, onScrub },
+  { series, periodic, xLabel, xTicks, onScrub, headline },
   ref,
 ) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -182,16 +185,23 @@ const LightCurve = forwardRef<CurveHandle, Props>(function LightCurve(
         )).reverse()}
         <line ref={lineRef} className="curve__playhead" y1={M.top} y2={M.top + ih} />
         <circle ref={dotRef} className="curve__dot" r={4.5} />
+        {headline && (
+          <text className="curve__headline" x={M.left} y={M.top - 9}>
+            {headline}
+          </text>
+        )}
         <text ref={readRef} className="curve__read" x={width - M.right} y={M.top - 9} textAnchor="end" />
       </svg>
-      <ul className="curve__legend">
-        {series.map((s) => (
-          <li key={s.key} data-tone={s.tone}>
-            <span aria-hidden="true" />
-            {s.label}
-          </li>
-        ))}
-      </ul>
+      <div className="curve__foot">
+        <ul className="curve__legend">
+          {series.map((s) => (
+            <li key={s.key} data-tone={s.tone}>
+              <span aria-hidden="true" />
+              {s.label}
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   );
 });

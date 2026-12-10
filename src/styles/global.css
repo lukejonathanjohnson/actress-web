@@ -101,18 +101,30 @@ a { color: var(--holo); }
 
 /* ---- layout ------------------------------------------------------------ */
 
+/* Two columns by subject: the surface on the left (picture, view, regions),
+   the light on the right (curve, planet, experiments, star and passband).
+   Neither column is sticky: both are taller than a laptop screen. */
 .rig {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-  gap: clamp(18px, 2.4vw, 36px);
+  /* The left column carries more boxes than the right, so it is the narrower:
+     a smaller star keeps the two columns about the same height. */
+  grid-template-columns: minmax(0, 0.76fr) minmax(0, 1.24fr);
+  gap: 16px clamp(18px, 2.4vw, 36px);
   align-items: start;
 }
-.star { position: sticky; top: 16px; min-width: 0; }
-.bench { min-width: 0; }
+.col { display: grid; gap: 16px; min-width: 0; }
+.blk { display: grid; gap: 16px; min-width: 0; }
+.blk > * { min-width: 0; }
 
+/* One column on a narrow screen. The columns dissolve so their four blocks
+   can interleave: star, then curve, then the controls for each. */
 @media (max-width: 880px) {
   .rig { grid-template-columns: minmax(0, 1fr); }
-  .star { position: static; }
+  .col { display: contents; }
+  .blk--star { order: 1; }
+  .blk--curve { order: 2; }
+  .blk--surface { order: 3; }
+  .blk--light { order: 4; }
 }
 
 /* ---- star -------------------------------------------------------------- */
@@ -120,7 +132,10 @@ a { color: var(--holo); }
 .star__stage {
   position: relative;
   aspect-ratio: 1;
-  max-height: 74vh;
+  /* As wide as its column, but never taller than most of the window. Stated
+     as a width: a grid item with auto margins shrinks to its content, which
+     for a canvas is 300 px. */
+  width: min(100%, 74vh);
   margin: 0 auto;
   border: 1px solid var(--seam);
   background: var(--void);
@@ -136,12 +151,50 @@ a { color: var(--holo); }
   position: absolute; left: 10px; top: 8px;
   font-size: 12px; color: var(--holo-dim); white-space: pre; pointer-events: none;
 }
-.star__hint {
-  position: absolute; left: 0; right: 0; bottom: 8px;
-  text-align: center; font-size: 12px; color: var(--ink-dim); pointer-events: none;
+/* Controls that only affect the picture live on the picture. */
+.star__opts { position: absolute; top: 8px; right: 8px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 62%; }
+.chip {
+  font: inherit; font-size: 11.5px; padding: 3px 8px; cursor: pointer; white-space: nowrap;
+  color: var(--ink-dim); background: rgb(5 7 10 / 0.6); border: 1px solid var(--seam-hi); border-radius: 2px;
 }
-.star__bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.star__toggles { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 10px; font-size: 13px; color: var(--ink-dim); }
+.chip::before { content: '○ '; }
+.chip[aria-pressed='true'] { color: var(--holo); border-color: var(--holo-dim); }
+.chip[aria-pressed='true']::before { content: '● '; }
+.star__play { position: absolute; left: 10px; bottom: 10px; }
+.star__hint {
+  position: absolute; right: 10px; bottom: 14px; max-width: calc(100% - 110px);
+  text-align: right; font-size: 12px; color: var(--ink-dim); pointer-events: none;
+  transition: opacity 0.6s;
+}
+.star__hint[data-seen] { opacity: 0; }
+.star__view .slider:first-child { margin-top: 0; }
+
+/* Caption for an experiment: over the star, bottom right, and temporary. */
+.toast {
+  position: absolute; right: 10px; bottom: 10px; z-index: 2;
+  /* stops short of the play button in the opposite corner */
+  width: min(calc(100% - 104px), 340px); padding: 10px 30px 14px 12px;
+  background: rgb(8 11 15 / 0.78); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  border: 1px solid var(--seam-hi); border-left: 2px solid var(--star); border-radius: 2px;
+  cursor: default; overflow: hidden;
+  animation: toast-in 0.25s ease-out;
+}
+.toast p { margin: 0; font-family: var(--font-prose); font-size: 13.5px; line-height: 1.45; color: var(--ink); text-wrap: pretty; }
+.toast__x {
+  position: absolute; top: 2px; right: 2px; width: 26px; height: 26px; padding: 0;
+  font: inherit; font-size: 18px; line-height: 1; color: var(--ink-dim); background: none; border: 0; cursor: pointer;
+}
+.toast__x:hover { color: #fff; }
+/* The bar is the timer: it empties over --toast-time and its animationend
+   closes the box. Pausing it on hover therefore pauses the countdown. */
+.toast__bar {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  background: var(--star); transform-origin: left;
+  animation: toast-run var(--toast-time, 10s) linear forwards;
+}
+.toast:hover .toast__bar { animation-play-state: paused; }
+@keyframes toast-run { to { transform: scaleX(0); } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
 
 /* ---- controls ---------------------------------------------------------- */
 
@@ -166,7 +219,7 @@ a { color: var(--holo); }
 input[type='checkbox'] { accent-color: var(--holo); margin: 0 4px 0 0; vertical-align: -1px; }
 input[type='range'] { accent-color: var(--star); width: 100%; min-width: 0; }
 
-.tabs { display: flex; gap: 0; border-bottom: 1px solid var(--seam); margin-bottom: 12px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 0; border-bottom: 1px solid var(--seam); margin-bottom: -4px; }
 .tab {
   font: inherit; font-size: 14px; letter-spacing: 0.06em; text-transform: uppercase;
   padding: 8px 16px; background: none; border: 0; border-bottom: 2px solid transparent;
@@ -175,10 +228,9 @@ input[type='range'] { accent-color: var(--star); width: 100%; min-width: 0; }
 .tab[aria-selected='true'] { color: var(--star); border-bottom-color: var(--star); }
 .tab:hover { color: var(--ink); }
 
-.check { display: block; margin: 8px 0 0; font-size: 13px; color: var(--ink-dim); }
 
 .group {
-  margin: 16px 0 0; padding: 10px 14px 14px;
+  margin: 0; padding: 10px 14px 14px;
   border: 1px solid var(--seam); border-radius: 2px; min-width: 0;
 }
 .group legend { padding: 0 6px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-dim); }
@@ -223,7 +275,21 @@ select {
 .contrast dd { margin: 1px 0 0; font-size: 13px; font-variant-numeric: tabular-nums; }
 @media (max-width: 520px) { .contrast { grid-template-columns: minmax(0, 1fr); } }
 
-.regions { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 6px 0 0; padding: 0; max-height: 132px; overflow-y: auto; }
+.regions__bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.cover { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 12px 0 8px; }
+.cover dt { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-dim); }
+.cover dd { margin: 1px 0 0; font-size: 13px; font-variant-numeric: tabular-nums; min-height: 1.5em; }
+@media (max-width: 520px) { .cover { grid-template-columns: minmax(0, 1fr); } }
+
+/* One line of regions until opened. The closed height is one chip tall, so
+   the rest are clipped, not removed: the script counts them by position. */
+.regions__row { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; }
+.regions { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; flex: 1; min-width: 0; height: 27px; overflow: hidden; }
+.regions[data-open] { height: auto; max-height: 232px; overflow-y: auto; }
+.regions__more {
+  flex: none; font: inherit; font-size: 12px; height: 27px; min-width: 34px; padding: 0 8px; cursor: pointer;
+  color: var(--holo); background: transparent; border: 1px solid var(--holo-dim); border-radius: 2px;
+}
 .region {
   font: inherit; font-size: 12px; padding: 4px 8px; cursor: pointer;
   background: transparent; color: var(--ink); border: 1px solid var(--seam-hi); border-radius: 2px;
@@ -237,21 +303,8 @@ select {
 .editor__row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
 .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-.export { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; font-size: 13px; color: var(--ink-dim); }
+.export { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-dim); }
 
-.note {
-  margin: 14px 0 0; padding: 10px 14px;
-  border-left: 2px solid var(--star); background: var(--panel);
-  font-family: var(--font-prose); font-size: 14.5px; line-height: 1.5; text-wrap: pretty;
-}
-
-/* ---- readouts ---------------------------------------------------------- */
-
-.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 14px 0 0; background: var(--seam); border: 1px solid var(--seam); }
-.stats > div { background: var(--panel); padding: 8px 10px; min-width: 0; }
-.stats dt { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-dim); }
-.stats dd { margin: 2px 0 0; font-size: 17px; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 520px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* ---- light curve ------------------------------------------------------- */
 
@@ -270,7 +323,10 @@ select {
 .curve__dot { fill: var(--holo); stroke: var(--void); stroke-width: 1.5; }
 .curve__read { fill: var(--holo); font-size: 13px; font-variant-numeric: tabular-nums; }
 
-.curve__legend { display: flex; flex-wrap: wrap; gap: 4px 18px; list-style: none; margin: 0; padding: 0 12px 10px 62px; font-size: 12px; color: var(--ink-dim); }
+.curve__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 18px; padding: 0 12px 10px 62px; }
+.curve__legend { display: flex; flex-wrap: wrap; gap: 4px 18px; list-style: none; margin: 0; padding: 0; font-size: 12px; color: var(--ink-dim); }
+.tabs__opt { margin-left: auto; align-self: center; font-size: 12px; color: var(--ink-dim); cursor: pointer; text-align: right; }
+.curve__headline { fill: var(--ink); font-size: 13px; font-variant-numeric: tabular-nums; }
 .curve__legend span { display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--star); }
 .curve__legend [data-tone='spot'] span { border-top: 2px dashed var(--spot); }
 .curve__legend [data-tone='fac'] span { border-top: 2px dotted var(--fac); }
@@ -297,4 +353,10 @@ select {
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
+
+/* With reduced motion the rule above would run the caption's timer out at
+   once. There the caption has no timer and stays until it is closed. */
+@media (prefers-reduced-motion: reduce) {
+  .toast__bar { display: none; }
 }

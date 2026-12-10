@@ -67,17 +67,26 @@ function mulberry(seed: number) {
 }
 
 /**
- * A scatter of active regions in two latitude belts, each spot sitting in a
- * larger facular region. This is a quick stand-in for the look of an active
- * star, not the size and latitude distributions the Python package uses for
- * its published work.
+ * An active star: spots that each sit inside a larger facular region, in two
+ * latitude belts, plus facular regions with no spot over a slightly wider
+ * range of latitude.
+ *
+ * Longitudes are stratified (one region to each equal slice of the star,
+ * jittered within it) and the hemispheres alternate, so the regions are
+ * spread round the star instead of clumping by chance. That is what keeps
+ * something on the transit chord at every rotation phase.
+ *
+ * This is a quick stand-in for the look of an active star, not the size and
+ * latitude distributions the Python package uses for its published work.
  */
-export function activeStar(seed: number, regions = 9): Feature[] {
+export function activeStar(seed: number, regions = 9, lone = 6): Feature[] {
   const rnd = mulberry(seed);
   const out: Feature[] = [];
+  const spread = (i: number, n: number, offset: number) => wrapLon(offset + ((i + 0.15 + 0.7 * rnd()) * 360) / n);
+  const start = rnd() * 360;
   for (let i = 0; i < regions; i++) {
-    const lat = (rnd() < 0.5 ? -1 : 1) * (6 + rnd() * 26);
-    const lon = wrapLon(rnd() * 360);
+    const lat = (i % 2 ? 1 : -1) * (6 + rnd() * 26);
+    const lon = spread(i, regions, start);
     const r = 1.5 + 4.5 * rnd() ** 2;
     out.push({ type: 'fac', r: +(r * (2.2 + rnd())).toFixed(1), lon: +lon.toFixed(1), lat: +lat.toFixed(1) });
     out.push({
@@ -87,8 +96,20 @@ export function activeStar(seed: number, regions = 9): Feature[] {
       lat: +(lat + (rnd() - 0.5) * r).toFixed(1),
     });
   }
+  const start2 = rnd() * 360;
+  for (let i = 0; i < lone; i++) {
+    out.push({
+      type: 'fac',
+      r: +(3 + 6 * rnd()).toFixed(1),
+      lon: +spread(i, lone, start2).toFixed(1),
+      lat: +((i % 2 ? -1 : 1) * (3 + rnd() * 39)).toFixed(1),
+    });
+  }
   return out;
 }
+
+/** The experiment the page opens on. */
+export const OPENING = 'active';
 
 export const PRESETS: Preset[] = [
   {
@@ -119,8 +140,12 @@ export const PRESETS: Preset[] = [
   {
     id: 'active',
     name: 'Active star',
-    note: "Nine active regions in two latitude bands. Try changing the inclination: the same surface gives a different light curve from each viewing angle.",
-    scene: { ...BLANK, features: activeStar(11), inc: 70 },
+    note: "Nine spots, each inside a facular region, in two latitude bands, plus six facular regions on their own. Try changing the inclination, or switch to Transit: at this inclination the planet crosses both spots and faculae.",
+    // The seed and inclination are chosen together. At 74 degrees the central
+    // transit chord runs through the southern belt, and with this seed it
+    // crosses at least one spot and one facula at every rotation phase, so
+    // switching to Transit at any moment shows both. scene.test.ts holds it.
+    scene: { ...BLANK, features: activeStar(382), inc: 74 },
   },
   {
     id: 'crossing',

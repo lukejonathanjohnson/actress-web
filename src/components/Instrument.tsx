@@ -10,7 +10,7 @@ import {
   view,
   type Feature,
 } from '../kernel';
-import { BLANK, LIMITS, PRESETS, activeStar, clamp, wrapLon, type Scene, type Tab } from '../lib/scene';
+import { BLANK, LIMITS, OPENING, PRESETS, activeStar, clamp, wrapLon, type Scene, type Tab } from '../lib/scene';
 import { decode, encode, toPython } from '../lib/share';
 import {
   derive,
@@ -29,6 +29,7 @@ import StarView, { MAX_FEATURES, type StarHandle } from './StarView';
 const PERIOD = 14;
 const N_TRANSIT = 161;
 const STORE_KEY = 'actress:scene';
+const OPEN = PRESETS.find((p) => p.id === OPENING) ?? PRESETS[0];
 /** Disc radius as a fraction of the canvas half-width. Transit needs room for the chord. */
 const SCALE: Record<Tab, number> = { rotate: 0.8, transit: 0.6 };
 
@@ -43,6 +44,9 @@ const getGrids = () => (grids ??= { fine: new Surface(720), coarse: new Surface(
 
 const fmt = (v: number, dp = 1) => v.toFixed(dp);
 const pct = (v: number) => (v * 100 < 0.1 && v > 0 ? '<0.1' : (v * 100).toFixed(1));
+/** Long enough to read: a base of five seconds plus one for every 14 characters. */
+const toastSeconds = (text: string) => Math.round(5 + text.length / 14);
+
 /** While the star turns, the disc-coverage readout is refreshed every this many frames. */
 const DISC_EVERY = 6;
 
@@ -85,15 +89,25 @@ function Slider(props: {
 }
 
 export default function Instrument() {
-  const [scene, setScene] = useState<Scene>(PRESETS[2].scene);
+  const [scene, setScene] = useState<Scene>(OPEN.scene);
   const [selected, setSelected] = useState(-1);
   const [playing, setPlaying] = useState(true);
   const [fine, setFine] = useState(true);
   const [gain, setGain] = useState(true);
   const [grid, setGrid] = useState(true);
   const [split, setSplit] = useState(true);
-  const [note, setNote] = useState(PRESETS[2].note);
+  const [note, setNote] = useState(OPEN.note);
+  /** bumped on every experiment, so picking the same one again restarts its caption */
+  const [noteKey, setNoteKey] = useState(0);
   const [copied, setCopied] = useState('');
+  /** the region list shows one line until opened */
+  const [listOpen, setListOpen] = useState(false);
+  /** how many regions the closed list is hiding */
+  const [hidden, setHidden] = useState(0);
+  const listRef = useRef<HTMLUListElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  /** the drag hint on the star goes away once the star has been touched */
+  const [touched, setTouched] = useState(false);
   const [ready, setReady] = useState(false);
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [spectra, setSpectra] = useState<{ id: string; data: Float32Array } | null>(null);
@@ -353,7 +367,7 @@ export default function Instrument() {
       discKey.current.frame++;
       if (stale && (!turning || last.frame % DISC_EVERY === 0)) {
         const d = discFill(surf.s, view(lon0, s.inc));
-        el.textContent = `${pct(d.spot)} / ${pct(d.fac)} %`;
+        el.textContent = `spots ${pct(d.spot)}% · faculae ${pct(d.fac)}%`;
         discKey.current = { surf, phase: phaseRef.current, inc: s.inc, frame: last.frame };
       }
     }
@@ -499,6 +513,10 @@ export default function Instrument() {
     setScene(s);
     setSelected(-1);
     setNote(text);
+    setNoteKey((k) => k + 1);
+    // The caption appears on the star. On a phone the experiment buttons are
+    // a screen below it, so bring the star back into view to be read.
+    if (text) stageRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     setPlaying(!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   };
 
@@ -538,375 +556,463 @@ export default function Instrument() {
     return () => window.removeEventListener('keydown', onKey);
   }, [remove]);
 
+  // Count the regions that fall below the first line of the list. Measured,
+  // not estimated: it depends on the column width and on each label's length.
+  useEffect(() => {
+    const ul = listRef.current;
+    if (!ul) {
+      setHidden(0);
+      return;
+    }
+    const measure = () => {
+      const items = Array.from(ul.children) as HTMLElement[];
+      const top = items[0]?.offsetTop ?? 0;
+      setHidden(items.filter((li) => li.offsetTop > top + 2).length);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(ul);
+    return () => ro.disconnect();
+  }, [features, listOpen]);
+
   const setSetup = (p: Partial<Setup>) => edit((s) => ({ ...s, setup: { ...s.setup, ...p } }));
   const mono = setup.band.startsWith('n');
   const signed = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v * 100).toFixed(Math.abs(v) < 0.1 ? 1 : 0)}%`;
   const sel = selected >= 0 ? features[selected] : undefined;
   const range = stats?.range ?? 0;
 
+  // Controls drawn over the star must not start a drag of the star beneath them.
+  const stop = (e: React.PointerEvent) => e.stopPropagation();
+
+  /*
+   * Two columns, by subject. The left is the surface: the picture of the
+   * star, how it is viewed, and the regions on it. The right is the light:
+   * the curve, the planet that crosses it, and the star and passband that set
+   * the intensities. On a narrow screen the four blocks interleave (star,
+   * curve, regions, the rest) so the picture and the curve stay together.
+   */
   return (
     <div className="rig">
-      <section className="star" aria-label="Star">
-        <div className="star__stage" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
-          <StarView
-            ref={starRef}
-            label={`Model star with ${features.length} active region${features.length === 1 ? '' : 's'}`}
-          />
-          <span ref={hudRef} className="star__hud" />
-          <span className="star__hint">drag a region to move it · drag the star to turn it</span>
-        </div>
-        <div className="star__bar">
-          <button type="button" className="btn btn--play" onClick={() => setPlaying((p) => !p)} aria-pressed={playing}>
-            {playing ? 'Pause' : 'Play'}
-          </button>
-          <button type="button" className="btn" onClick={() => add('spot')}>
-            + Spot
-          </button>
-          <button type="button" className="btn" onClick={() => add('fac')}>
-            + Facula
-          </button>
-          <button
-            type="button"
-            className="btn btn--quiet"
-            onClick={() => load({ ...scene, features: [] }, '')}
-            disabled={!features.length}
+      <div className="col">
+        <section className="blk blk--star" aria-label="Star">
+          <div
+            ref={stageRef}
+            className="star__stage"
+            onPointerDown={(e) => {
+              setTouched(true);
+              onDown(e);
+            }}
+            onPointerMove={onMove}
+            onPointerUp={onUp}
+            onPointerCancel={onUp}
           >
-            Clear
-          </button>
-        </div>
-        <div className="star__toggles">
-          <label>
-            <input type="checkbox" checked={gain} onChange={(e) => setGain(e.target.checked)} /> Boost facular
-            contrast ×6 (display only)
-          </label>
-          <label>
-            <input type="checkbox" checked={grid} onChange={(e) => setGrid(e.target.checked)} /> Graticule
-          </label>
-        </div>
-      </section>
-
-      <section className="bench" aria-label="Light curve and controls">
-        <div className="tabs" role="tablist" aria-label="Mode">
-          {(['rotate', 'transit'] as const).map((t) => (
-            <button key={t} type="button" role="tab" aria-selected={tab === t} className="tab" onClick={() => setTab(t)}>
-              {t === 'rotate' ? 'Rotation' : 'Transit'}
-            </button>
-          ))}
-        </div>
-
-        <LightCurve
-          ref={curveRef}
-          series={series}
-          periodic={tab === 'rotate'}
-          xLabel={tab === 'rotate' ? 'Rotation phase' : 'Planet position along the chord'}
-          xTicks={
-            tab === 'rotate'
-              ? [0, 0.25, 0.5, 0.75, 1].map((at) => ({ at, label: at.toFixed(2) }))
-              : [
-                  { at: 0, label: 'ingress side', anchor: 'start' as const },
-                  { at: 0.5, label: 'mid' },
-                  { at: 1, label: 'egress side', anchor: 'end' as const },
-                ]
-          }
-          onScrub={(t) => {
-            setPlaying(false);
-            if (tab === 'rotate') phaseRef.current = t % 1;
-            else transitRef.current = t;
-          }}
-        />
-
-        {tab === 'rotate' && (
-          <label className="check">
-            <input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} /> Show spots-only
-            and faculae-only curves
-          </label>
-        )}
-
-        <dl className="stats">
-          <div>
-            <dt>{tab === 'rotate' ? 'Peak to peak' : 'Transit depth'}</dt>
-            <dd>{range > 4e-3 ? `${(range * 100).toFixed(3)} %` : `${(range * 1e6).toFixed(0)} ppm`}</dd>
-          </div>
-          <div>
-            <dt>Spot coverage</dt>
-            <dd>{pct(stats?.fill.spot ?? 0)} %</dd>
-          </div>
-          <div>
-            <dt>Facular coverage</dt>
-            <dd>{pct(stats?.fill.fac ?? 0)} %</dd>
-          </div>
-          <div>
-            <dt>On the disc now</dt>
-            {/* written from the frame loop; React never gives it children */}
-            <dd ref={discRef} title="spots / faculae, as a share of the visible disc" />
-          </div>
-        </dl>
-
-        {note && <p className="note">{note}</p>}
-
-        <fieldset className="group">
-          <legend>Star and passband</legend>
-          <label className="pick">
-            <span className="slider__label">Star</span>
-            <select value={setup.star} onChange={(e) => setSetup({ star: e.target.value, dT: null })}>
-              {manifest?.stars.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label} · {s.teff[0]} K
-                </option>
-              ))}
-            </select>
-          </label>
-          {manifest && (
-            <>
-              <label className="pick">
-                <span className="slider__label">Passband</span>
-                <select
-                  value={mono ? 'mono' : setup.band}
-                  onChange={(e) =>
-                    setSetup({ band: e.target.value === 'mono' ? `n${nearest(manifest, derived.wavelength)}` : e.target.value })
-                  }
-                >
-                  {manifest.bands.map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.label} · {x.mean < 1000 ? `${x.mean.toFixed(0)} nm` : `${(x.mean / 1000).toFixed(2)} µm`}
-                    </option>
-                  ))}
-                  <option value="mono">Single wavelength…</option>
-                </select>
-              </label>
-              {mono && (
-                <label className="slider">
-                  <span className="slider__label">Wavelength</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={manifest.wavelengths.length - 1}
-                    step={1}
-                    value={Number(setup.band.slice(1))}
-                    onChange={(e) => setSetup({ band: `n${e.target.value}` })}
-                  />
-                  <output className="slider__value">
-                    {derived.wavelength < 1000
-                      ? `${derived.wavelength.toFixed(0)} nm`
-                      : `${(derived.wavelength / 1000).toFixed(2)} µm`}
-                  </output>
-                </label>
-              )}
-              <div className="pick">
-                <span className="slider__label">Facular field</span>
-                <div className="seg" role="group" aria-label="Facular field">
-                  {manifest.fields.map((f) => (
-                    <button key={f} type="button" aria-pressed={setup.field === f} onClick={() => setSetup({ field: f })}>
-                      {f} G
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {starMeta && (
-                <>
-                  <Slider
-                    label="Spot ΔT"
-                    value={derived.dT}
-                    min={0}
-                    max={starMeta.spotDtMax}
-                    step={10}
-                    unit=" K"
-                    dp={0}
-                    onChange={(v) => setSetup({ dT: v })}
-                  />
-                  <p className="group__hint">
-                    Spots at {derived.tspot.toFixed(0)} K on a {derived.tphot.toFixed(0)} K photosphere.{' '}
-                    {setup.dT !== null && setup.dT !== starMeta.spotDtDefault && (
-                      <>
-                        <button type="button" className="link" onClick={() => setSetup({ dT: null })}>
-                          Reset to {starMeta.spotDtDefault} K
-                        </button>
-                        .
-                      </>
-                    )}
-                    {!starMeta.spotDtCalibrated && setup.dT === null && ' This default is extrapolated.'}
-                    {derived.spotModel === 'phoenix' && (
-                      <em className="warn"> Below 3500 K the spot contrast comes from PHOENIX models.</em>
-                    )}
-                    {derived.spotModel === 'shifted' && (
-                      <em className="warn">
-                        {' '}
-                        The spot models for this temperature stop at 2.6 µm, so the contrast in this passband is
-                        approximate.
-                      </em>
-                    )}
-                  </p>
-                </>
-              )}
-            </>
-          )}
-          <dl className="contrast">
-            <div>
-              <dt>Spot contrast</dt>
-              <dd>
-                {signed(derived.contrast.spot[0])} centre · {signed(derived.contrast.spot[1])} limb
-              </dd>
-            </div>
-            <div>
-              <dt>Facular contrast</dt>
-              <dd>
-                {signed(derived.contrast.fac[0])} centre · {signed(derived.contrast.fac[1])} limb
-              </dd>
-            </div>
-          </dl>
-          {loading && <p className="group__hint">Loading spectra…</p>}
-          {dataError && <p className="group__hint">Could not load the spectral data ({dataError}).</p>}
-        </fieldset>
-
-        <fieldset className="group">
-          <legend>View</legend>
-          <Slider
-            label="Inclination"
-            value={inc}
-            min={0}
-            max={180}
-            step={1}
-            unit="°"
-            dp={0}
-            onChange={(v) => edit((s) => ({ ...s, inc: v }))}
-          />
-          {tab === 'transit' && (
-            <Slider
-              label="Star rotation"
-              value={scene.phase * 360}
-              min={0}
-              max={359}
-              step={1}
-              unit="°"
-              dp={0}
-              onChange={(v) => {
-                phaseRef.current = v / 360;
-                edit((s) => ({ ...s, phase: v / 360 }));
-              }}
+            <StarView
+              ref={starRef}
+              label={`Model star with ${features.length} active region${features.length === 1 ? '' : 's'}`}
             />
-          )}
-        </fieldset>
-
-        {tab === 'transit' && (
-          <fieldset className="group">
-            <legend>Planet</legend>
-            <Slider
-              label="Radius ratio"
-              value={rp}
-              min={LIMITS.rp[0]}
-              max={LIMITS.rp[1]}
-              step={0.005}
-              dp={3}
-              onChange={(v) => edit((s) => ({ ...s, rp: v }))}
-            />
-            <Slider
-              label="Impact parameter"
-              value={b}
-              min={LIMITS.b[0]}
-              max={LIMITS.b[1]}
-              step={0.01}
-              dp={2}
-              onChange={(v) => edit((s) => ({ ...s, b: v }))}
-            />
-            <Slider
-              label="Chord angle"
-              value={angle}
-              min={LIMITS.angle[0]}
-              max={LIMITS.angle[1]}
-              step={1}
-              unit="°"
-              dp={0}
-              onChange={(v) => edit((s) => ({ ...s, angle: v }))}
-            />
-          </fieldset>
-        )}
-
-        <fieldset className="group">
-          <legend>Active regions ({features.length})</legend>
-          {features.length === 0 && <p className="group__empty">None. Add a spot or a facula under the star.</p>}
-          {features.length > 0 && (
-            <ul className="regions">
-              {features.map((f, i) => (
-                <li key={i}>
-                  <button
-                    type="button"
-                    className="region"
-                    data-type={f.type}
-                    aria-pressed={i === selected}
-                    onClick={() => setSelected(i === selected ? -1 : i)}
-                  >
-                    {f.type === 'spot' ? 'Spot' : 'Facula'} {fmt(f.r)}°
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {sel && (
-            <div className="editor">
-              <Slider label="Radius" value={sel.r} min={LIMITS.r[0]} max={LIMITS.r[1]} step={0.5} unit="°" onChange={(v) => patch(selected, { r: v })} />
-              <Slider label="Latitude" value={sel.lat} min={-90} max={90} step={0.5} unit="°" onChange={(v) => patch(selected, { lat: v })} />
-              <Slider label="Longitude" value={sel.lon} min={-180} max={180} step={0.5} unit="°" onChange={(v) => patch(selected, { lon: v })} />
-              <div className="editor__row">
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => patch(selected, { type: sel.type === 'spot' ? 'fac' : 'spot' })}
-                >
-                  Make it a {sel.type === 'spot' ? 'facula' : 'spot'}
-                </button>
-                <button type="button" className="btn btn--quiet" onClick={() => remove(selected)}>
-                  Delete
-                </button>
-              </div>
-            </div>
-          )}
-        </fieldset>
-
-        <fieldset className="group">
-          <legend>Experiments</legend>
-          <div className="presets">
-            {PRESETS.map((p) => (
+            <span ref={hudRef} className="star__hud" />
+            <div className="star__opts" onPointerDown={stop}>
               <button
-                key={p.id}
                 type="button"
-                className="btn"
-                // an experiment sets the surface and the view, not the star
-                onClick={() => load({ ...p.scene, setup: scene.setup }, p.note)}
+                className="chip"
+                aria-pressed={gain}
+                title="Exaggerate the contrast of faculae six-fold. This changes the picture only, never the light curve."
+                onClick={() => setGain((g) => !g)}
               >
-                {p.name}
+                Boost faculae ×6
               </button>
-            ))}
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={grid}
+                title="Lines of latitude and longitude every 30°"
+                onClick={() => setGrid((g) => !g)}
+              >
+                Graticule
+              </button>
+            </div>
             <button
               type="button"
-              className="btn"
-              onClick={() =>
-                load(
-                  {
-                    ...BLANK,
-                    features: activeStar(Math.floor(Math.random() * 1e6)),
-                    inc: scene.inc,
-                    tab: scene.tab,
-                    setup: scene.setup,
-                  },
-                  '',
-                )
-              }
+              className="btn btn--play star__play"
+              onPointerDown={stop}
+              onClick={() => setPlaying((p) => !p)}
+              aria-pressed={playing}
             >
-              Random star
+              {playing ? 'Pause' : 'Play'}
             </button>
+            <span className="star__hint" data-seen={touched || !!note || undefined}>
+              drag a region to move it · drag the star to turn it
+            </span>
+            {note && (
+              // The caption for an experiment. It times itself out: the bar's
+              // CSS animation is the clock, and its end dismisses the box, so
+              // hovering (which pauses the animation) pauses the countdown too.
+              <div
+                key={noteKey}
+                className="toast"
+                role="status"
+                onPointerDown={stop}
+                style={{ '--toast-time': `${toastSeconds(note)}s` } as React.CSSProperties}
+              >
+                <button type="button" className="toast__x" aria-label="Dismiss" onClick={() => setNote('')}>
+                  ×
+                </button>
+                <p>{note}</p>
+                <span className="toast__bar" onAnimationEnd={() => setNote('')} />
+              </div>
+            )}
           </div>
-        </fieldset>
+          <div className="star__view">
+            <Slider
+              label="Inclination"
+              value={inc}
+              min={0}
+              max={180}
+              step={1}
+              unit="°"
+              dp={0}
+              onChange={(v) => edit((s) => ({ ...s, inc: v }))}
+            />
+            {tab === 'transit' && (
+              <Slider
+                label="Star rotation"
+                value={scene.phase * 360}
+                min={0}
+                max={359}
+                step={1}
+                unit="°"
+                dp={0}
+                onChange={(v) => {
+                  phaseRef.current = v / 360;
+                  edit((s) => ({ ...s, phase: v / 360 }));
+                }}
+              />
+            )}
+          </div>
+        </section>
 
-        <div className="export">
-          <button type="button" className="btn" onClick={() => copy('link')}>
-            {copied === 'link' ? 'Link copied' : 'Copy link to this star'}
-          </button>
-          <button type="button" className="btn" onClick={() => copy('python')}>
-            {copied === 'python' ? 'Python copied' : 'Copy as Python'}
-          </button>
-          {copied === 'failed' && <span role="status">Could not reach the clipboard.</span>}
-        </div>
-      </section>
+        <section className="blk blk--surface" aria-label="Active regions and experiments">
+          <fieldset className="group">
+            <legend>Active regions ({features.length})</legend>
+            <div className="regions__bar">
+              <button type="button" className="btn" onClick={() => add('spot')}>
+                + Spot
+              </button>
+              <button type="button" className="btn" onClick={() => add('fac')}>
+                + Facula
+              </button>
+              <button
+                type="button"
+                className="btn btn--quiet"
+                onClick={() => load({ ...scene, features: [] }, '')}
+                disabled={!features.length}
+              >
+                Clear
+              </button>
+            </div>
+            <dl className="cover">
+              <div>
+                <dt>Of the whole surface</dt>
+                <dd>
+                  spots {pct(stats?.fill.spot ?? 0)}% · faculae {pct(stats?.fill.fac ?? 0)}%
+                </dd>
+              </div>
+              <div>
+                <dt>On the disc now</dt>
+                {/* written from the frame loop; React never gives it children */}
+                <dd ref={discRef} />
+              </div>
+            </dl>
+            {features.length === 0 && <p className="group__empty">None yet.</p>}
+            {features.length > 0 && (
+              <div className="regions__row">
+                <ul ref={listRef} className="regions" data-open={listOpen || undefined}>
+                  {features.map((f, i) => (
+                    <li key={i}>
+                      <button
+                        type="button"
+                        className="region"
+                        data-type={f.type}
+                        aria-pressed={i === selected}
+                        onClick={() => setSelected(i === selected ? -1 : i)}
+                      >
+                        {f.type === 'spot' ? 'Spot' : 'Facula'} {fmt(f.r)}°
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {(hidden > 0 || listOpen) && (
+                  <button
+                    type="button"
+                    className="regions__more"
+                    aria-expanded={listOpen}
+                    title={listOpen ? 'Show one line' : 'Show every region'}
+                    onClick={() => setListOpen((o) => !o)}
+                  >
+                    {listOpen ? '−' : `+${hidden}`}
+                  </button>
+                )}
+              </div>
+            )}
+            {sel && (
+              <div className="editor">
+                <Slider label="Radius" value={sel.r} min={LIMITS.r[0]} max={LIMITS.r[1]} step={0.5} unit="°" onChange={(v) => patch(selected, { r: v })} />
+                <Slider label="Latitude" value={sel.lat} min={-90} max={90} step={0.5} unit="°" onChange={(v) => patch(selected, { lat: v })} />
+                <Slider label="Longitude" value={sel.lon} min={-180} max={180} step={0.5} unit="°" onChange={(v) => patch(selected, { lon: v })} />
+                <div className="editor__row">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => patch(selected, { type: sel.type === 'spot' ? 'fac' : 'spot' })}
+                  >
+                    Make it a {sel.type === 'spot' ? 'facula' : 'spot'}
+                  </button>
+                  <button type="button" className="btn btn--quiet" onClick={() => remove(selected)}>
+                    Delete
+                  </button>
+                </div>
+              </div>
+            )}
+          </fieldset>
+
+          <fieldset className="group">
+            <legend>Experiments</legend>
+            <div className="presets">
+              {PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="btn"
+                  // an experiment sets the surface and the view, not the star
+                  onClick={() => load({ ...p.scene, setup: scene.setup }, p.note)}
+                >
+                  {p.name}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  load(
+                    {
+                      ...BLANK,
+                      features: activeStar(Math.floor(Math.random() * 1e6)),
+                      inc: scene.inc,
+                      tab: scene.tab,
+                      setup: scene.setup,
+                    },
+                    '',
+                  )
+                }
+              >
+                Random star
+              </button>
+            </div>
+          </fieldset>
+        </section>
+      </div>
+
+      <div className="col">
+        <section className="blk blk--curve" aria-label="Light curve">
+          <div className="tabs" role="tablist" aria-label="Mode">
+            {(['rotate', 'transit'] as const).map((t) => (
+              <button key={t} type="button" role="tab" aria-selected={tab === t} className="tab" onClick={() => setTab(t)}>
+                {t === 'rotate' ? 'Rotation' : 'Transit'}
+              </button>
+            ))}
+            {tab === 'rotate' && (
+              <label className="tabs__opt">
+                <input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} /> show spots-only
+                and faculae-only curves
+              </label>
+            )}
+          </div>
+
+          <LightCurve
+            ref={curveRef}
+            series={series}
+            periodic={tab === 'rotate'}
+            xLabel={tab === 'rotate' ? 'Rotation phase' : 'Planet position along the chord'}
+            xTicks={
+              tab === 'rotate'
+                ? [0, 0.25, 0.5, 0.75, 1].map((at) => ({ at, label: at.toFixed(2) }))
+                : [
+                    { at: 0, label: 'ingress side', anchor: 'start' as const },
+                    { at: 0.5, label: 'mid' },
+                    { at: 1, label: 'egress side', anchor: 'end' as const },
+                  ]
+            }
+            onScrub={(t) => {
+              setPlaying(false);
+              if (tab === 'rotate') phaseRef.current = t % 1;
+              else transitRef.current = t;
+            }}
+            headline={`${tab === 'rotate' ? 'peak to peak' : 'depth'} ${
+              range > 4e-3 ? `${(range * 100).toFixed(3)} %` : `${(range * 1e6).toFixed(0)} ppm`
+            }`}
+          />
+        </section>
+
+        <section className="blk blk--light" aria-label="Planet, star and passband">
+          {tab === 'transit' && (
+            <fieldset className="group">
+              <legend>Planet</legend>
+              <Slider
+                label="Radius ratio"
+                value={rp}
+                min={LIMITS.rp[0]}
+                max={LIMITS.rp[1]}
+                step={0.005}
+                dp={3}
+                onChange={(v) => edit((s) => ({ ...s, rp: v }))}
+              />
+              <Slider
+                label="Impact parameter"
+                value={b}
+                min={LIMITS.b[0]}
+                max={LIMITS.b[1]}
+                step={0.01}
+                dp={2}
+                onChange={(v) => edit((s) => ({ ...s, b: v }))}
+              />
+              <Slider
+                label="Chord angle"
+                value={angle}
+                min={LIMITS.angle[0]}
+                max={LIMITS.angle[1]}
+                step={1}
+                unit="°"
+                dp={0}
+                onChange={(v) => edit((s) => ({ ...s, angle: v }))}
+              />
+            </fieldset>
+          )}
+
+          <fieldset className="group">
+            <legend>Star and passband</legend>
+            <label className="pick">
+              <span className="slider__label">Star</span>
+              <select value={setup.star} onChange={(e) => setSetup({ star: e.target.value, dT: null })}>
+                {manifest?.stars.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label} · {s.teff[0]} K
+                  </option>
+                ))}
+              </select>
+            </label>
+            {manifest && (
+              <>
+                <label className="pick">
+                  <span className="slider__label">Passband</span>
+                  <select
+                    value={mono ? 'mono' : setup.band}
+                    onChange={(e) =>
+                      setSetup({ band: e.target.value === 'mono' ? `n${nearest(manifest, derived.wavelength)}` : e.target.value })
+                    }
+                  >
+                    {manifest.bands.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.label} · {x.mean < 1000 ? `${x.mean.toFixed(0)} nm` : `${(x.mean / 1000).toFixed(2)} µm`}
+                      </option>
+                    ))}
+                    <option value="mono">Single wavelength…</option>
+                  </select>
+                </label>
+                {mono && (
+                  <label className="slider">
+                    <span className="slider__label">Wavelength</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={manifest.wavelengths.length - 1}
+                      step={1}
+                      value={Number(setup.band.slice(1))}
+                      onChange={(e) => setSetup({ band: `n${e.target.value}` })}
+                    />
+                    <output className="slider__value">
+                      {derived.wavelength < 1000
+                        ? `${derived.wavelength.toFixed(0)} nm`
+                        : `${(derived.wavelength / 1000).toFixed(2)} µm`}
+                    </output>
+                  </label>
+                )}
+                <div className="pick">
+                  <span className="slider__label">Facular field</span>
+                  <div className="seg" role="group" aria-label="Facular field">
+                    {manifest.fields.map((f) => (
+                      <button key={f} type="button" aria-pressed={setup.field === f} onClick={() => setSetup({ field: f })}>
+                        {f} G
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {starMeta && (
+                  <>
+                    <Slider
+                      label="Spot ΔT"
+                      value={derived.dT}
+                      min={0}
+                      max={starMeta.spotDtMax}
+                      step={10}
+                      unit=" K"
+                      dp={0}
+                      onChange={(v) => setSetup({ dT: v })}
+                    />
+                    <p className="group__hint">
+                      Spots at {derived.tspot.toFixed(0)} K on a {derived.tphot.toFixed(0)} K photosphere.{' '}
+                      {setup.dT !== null && setup.dT !== starMeta.spotDtDefault && (
+                        <>
+                          <button type="button" className="link" onClick={() => setSetup({ dT: null })}>
+                            Reset to {starMeta.spotDtDefault} K
+                          </button>
+                          .
+                        </>
+                      )}
+                      {!starMeta.spotDtCalibrated && setup.dT === null && ' This default is extrapolated.'}
+                      {derived.spotModel === 'phoenix' && (
+                        <em className="warn"> Below 3500 K the spot contrast comes from PHOENIX models.</em>
+                      )}
+                      {derived.spotModel === 'shifted' && (
+                        <em className="warn">
+                          {' '}
+                          The spot models for this temperature stop at 2.6 µm, so the contrast in this passband is
+                          approximate.
+                        </em>
+                      )}
+                    </p>
+                  </>
+                )}
+              </>
+            )}
+            <dl className="contrast">
+              <div>
+                <dt>Spot contrast</dt>
+                <dd>
+                  {signed(derived.contrast.spot[0])} centre · {signed(derived.contrast.spot[1])} limb
+                </dd>
+              </div>
+              <div>
+                <dt>Facular contrast</dt>
+                <dd>
+                  {signed(derived.contrast.fac[0])} centre · {signed(derived.contrast.fac[1])} limb
+                </dd>
+              </div>
+            </dl>
+            {loading && <p className="group__hint">Loading spectra…</p>}
+            {dataError && <p className="group__hint">Could not load the spectral data ({dataError}).</p>}
+          </fieldset>
+
+          <div className="export">
+            <button type="button" className="btn" onClick={() => copy('link')}>
+              {copied === 'link' ? 'Link copied' : 'Copy link to this star'}
+            </button>
+            <button type="button" className="btn" onClick={() => copy('python')}>
+              {copied === 'python' ? 'Python copied' : 'Copy as Python'}
+            </button>
+            {copied === 'failed' && <span role="status">Could not reach the clipboard.</span>}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }
